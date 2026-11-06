@@ -778,7 +778,14 @@
     dentiste:{mtl:{750:{c:247.7,s:750.0,p:3.03},1500:{c:495.6,s:1500.0,p:3.03},2500:{c:825.7,s:2499.9,p:3.03},4000:{c:1321.2,s:3999.9,p:3.03}},rs:{750:{c:238.5,s:750.0,p:3.14},1500:{c:476.7,s:1500.0,p:3.15},2500:{c:795.1,s:2499.9,p:3.14},4000:{c:1271.2,s:3999.9,p:3.15}},lav:{750:{c:241.5,s:750.0,p:3.11},1500:{c:483.0,s:1500.0,p:3.11},2500:{c:802.5,s:2499.9,p:3.12},4000:{c:1287.9,s:3999.9,p:3.11}},qc:{750:{c:265.3,s:750.0,p:2.83},1500:{c:532.2,s:1500.0,p:2.82},2500:{c:884.4,s:2499.9,p:2.83},4000:{c:985.5,s:2777.51,p:2.82}},gat:{750:{c:176.1,s:425.86,p:2.42},1500:{c:177.9,s:430.68,p:2.42},2500:{c:177.9,s:430.68,p:2.42},4000:{c:177.9,s:430.68,p:2.42}},sher:{750:{c:163.8,s:262.6,p:1.6},1500:{c:163.8,s:262.6,p:1.6},2500:{c:163.8,s:263.65,p:1.61},4000:{c:163.8,s:262.6,p:1.6}},tout:{750:{c:290.9,s:750.0,p:2.58},1500:{c:582.0,s:1500.0,p:2.58},2500:{c:969.6,s:2499.9,p:2.58},4000:{c:1551.4,s:3999.9,p:2.58}}}
   };
   var REGIONS = { mtl:"Grand Montréal", rs:"Rive-Sud (Longueuil, Brossard)", lav:"Laval / Rive-Nord", qc:"Québec / Lévis", gat:"Gatineau", sher:"Sherbrooke", autre:"Autre région", tout:"Tout le Québec" };
+  /* Envoi des leads : formsubmit (courriel) en PRIMAIRE avec délai court, puis GHL en SECOURS
+     (période hybride, tant que GHL n'est pas résilié), puis — côté interface — le lien Calendly
+     affiché par setSubmitState('error'). Le lead partiel (audit-p0-partial) n'a PAS de secours GHL :
+     il ne doit pas déclencher l'alerte « NOUVEAU LEAD » de GHL. */
   var WEBHOOK = 'https://formsubmit.co/ajax/admin@pixby.ca';
+  var WEBHOOK_FALLBACK = 'https://services.leadconnectorhq.com/hooks/nOKP2se5Yu47dcgLrUmm/webhook-trigger/2ecf69df-873d-401d-aa69-91881c08edc7';
+  var PRIMARY_TIMEOUT_MS = 8000, FALLBACK_TIMEOUT_MS = 12000;
+  var primaryDown = false;
   var CALENDLY_URL = 'https://calendly.com/admin-pixby/30min';
   var AUDIT_VERSION = 'audit-v5-final-2026-09-26';
 
@@ -1122,7 +1129,7 @@
         has_google_ads: sel.hasAds,
         page_source: window.location.href, form_name: 'audit-p0-partial',
         idempotency_key: pk || ('partial_' + Date.now() + '_' + Math.random().toString(36).slice(2))
-      }).catch(function(err){
+      }, { noFallback: true }).catch(function(err){
         dl({ event:'lead_submit_failed', error: String(err && err.message || err), form_name:'audit-p0-partial' });
       });
     }
@@ -1670,20 +1677,37 @@
     return payload;
   }
 
-  async function submitLead(payload){
+  async function postWithTimeout(url, body, ms, isFormsubmit){
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function(){ ctl.abort(); }, ms) : null;
+    try {
+      var headers = isFormsubmit ? {'Content-Type':'application/json','Accept':'application/json'} : {'Content-Type':'application/json'};
+      var res = await fetch(url, { method:'POST', headers:headers, keepalive:true, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (isFormsubmit) {
+        var j = null; try { j = await res.clone().json(); } catch(e){}
+        if (j && (j.success === false || j.success === 'false')) throw new Error('FormSubmit: ' + (j.message || 'refusé'));
+      }
+      return res;
+    } finally { if (timer) clearTimeout(timer); }
+  }
+  async function submitLead(payload, opts){
+    opts = opts || {};
     attachUtm(payload);
     payload.audit_id = AUDIT_ID;
     payload.audit_version = AUDIT_VERSION;
     payload.parcours = sel.hasAds || 'inconnu';
     payload.idempotency_key = payload.idempotency_key || generateIdempotencyKey();
-    payload._subject = 'Nouveau lead Pixby — ' + (payload.form_name || 'audit');
-    payload._template = 'table';
-    payload._captcha = 'false';
-    var res = await fetch(WEBHOOK, { method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json'}, keepalive:true, body: JSON.stringify(payload) });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    var j = null; try { j = await res.clone().json(); } catch(e){}
-    if (j && (j.success === false || j.success === 'false')) throw new Error('FormSubmit: ' + (j.message || 'refusé'));
-    return res;
+    if (!primaryDown) {
+      var fsBody = Object.assign({}, payload, { _subject:'Nouveau lead Pixby — ' + (payload.form_name || 'audit'), _template:'table', _captcha:'false', delivery_channel:'formsubmit' });
+      try { return await postWithTimeout(WEBHOOK, fsBody, PRIMARY_TIMEOUT_MS, true); }
+      catch(e1){
+        primaryDown = true; /* ne pas refaire attendre 8 s aux envois suivants de cette visite */
+        dl({ event:'lead_channel_fallback', form_name: payload.form_name, error: String(e1 && e1.message || e1) });
+        if (opts.noFallback) throw e1;
+      }
+    } else if (opts.noFallback) { throw new Error('primary channel down'); }
+    return await postWithTimeout(WEBHOOK_FALLBACK, Object.assign({}, payload, { delivery_channel:'fallback-ghl' }), FALLBACK_TIMEOUT_MS, false);
   }
 
   function setSubmitState(formId, btnId, errId, state, message){

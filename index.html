@@ -1527,7 +1527,27 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
      evenements dataLayer). N'invente aucun score/tier/signal : ce
      parcours ne passe jamais par le scoring de l'audit.
      ============================================================ */
+  /* Primaire : formsubmit (courriel), délai 8 s. Secours : GHL (période hybride). Puis lien Calendly. */
   var DB_WEBHOOK = 'https://formsubmit.co/ajax/admin@pixby.ca';
+  var DB_WEBHOOK_FALLBACK = 'https://services.leadconnectorhq.com/hooks/nOKP2se5Yu47dcgLrUmm/webhook-trigger/2ecf69df-873d-401d-aa69-91881c08edc7';
+  async function dbPost(url, body, ms, isFs){
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function(){ ctl.abort(); }, ms) : null;
+    try {
+      var res = await fetch(url, { method:'POST', headers: isFs ? {'Content-Type':'application/json','Accept':'application/json'} : {'Content-Type':'application/json'}, keepalive:true, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (isFs) { var j = null; try { j = await res.clone().json(); } catch(e){} if (j && (j.success === false || j.success === 'false')) throw new Error('FormSubmit refusé'); }
+      return res;
+    } finally { if (timer) clearTimeout(timer); }
+  }
+  async function dbSendLead(payload){
+    try { return await dbPost(DB_WEBHOOK, Object.assign({}, payload, { _subject:'Nouveau lead Pixby — homepage-direct-booking', _template:'table', _captcha:'false', delivery_channel:'formsubmit' }), 8000, true); }
+    catch(e1){
+      window.dataLayer = window.dataLayer || [];
+      window.dataLayer.push({ event:'lead_channel_fallback', form_name: payload.form_name, error: String(e1 && e1.message || e1) });
+      return await dbPost(DB_WEBHOOK_FALLBACK, Object.assign({}, payload, { delivery_channel:'fallback-ghl' }), 12000, false);
+    }
+  }
   var DB_CALENDLY_URL = 'https://calendly.com/admin-pixby/30min';
   var DB_BOOKING_ID = (function(){
     try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch(e){}
@@ -1622,21 +1642,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         company_name: entEl.value.trim(),
         form_name: 'homepage-direct-booking',
         page_source: window.location.href,
-        booking_id: DB_BOOKING_ID,
-        _subject: 'Nouveau lead Pixby — homepage-direct-booking',
-        _template: 'table',
-        _captcha: 'false'
+        booking_id: DB_BOOKING_ID
       };
 
       window.dataLayer = window.dataLayer || [];
-      fetch(DB_WEBHOOK, { method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json'}, keepalive:true, body: JSON.stringify(payload) })
-        .then(function(res){
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          return res.clone().json().catch(function(){ return null; }).then(function(j){
-            if (j && (j.success === false || j.success === 'false')) throw new Error('FormSubmit refusé');
-            return res;
-          });
-        })
+      dbSendLead(payload)
         .then(function(res){
           if (typeof gtag === 'function') gtag('event','generate_lead',{ event_category:'formulaire', event_label:'homepage_direct_booking' });
           window.dataLayer.push({ event:'lead_submitted', cta_location:'homepage_direct_booking', booking_id: DB_BOOKING_ID });
