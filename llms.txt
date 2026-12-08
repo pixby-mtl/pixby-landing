@@ -8,7 +8,7 @@
 > Pixby serves both French- and English-speaking local service businesses in
 > Quebec. French pages are at the site root; English pages are under /en/.
 
-Dernière mise à jour : 2026-10-20
+Dernière mise à jour : 2026-12-07
 
 ## Services
 
@@ -84,3 +84,5 @@ Dernière mise à jour : 2026-10-20
 - Téléphone : +1 450-634-3562 (450-634-3562)
 - Courriel : admin@pixby.ca
 - Zone desservie : Québec (pages locales : Longueuil, Brossard, Laval, Montréal, Saint-Jean-sur-Richelieu)
+- Facebook : https://www.facebook.com/851005708091734
+- Instagram : https://www.instagram.com/agence_pixby/
