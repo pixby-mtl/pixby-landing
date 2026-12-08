@@ -1527,20 +1527,22 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
      evenements dataLayer). N'invente aucun score/tier/signal : ce
      parcours ne passe jamais par le scoring de l'audit.
      ============================================================ */
-  /* Destination UNIQUE : formsubmit (courriel vers admin@pixby.ca). GHL retiré le 2026-12-07. Échec : lien Calendly. */
-  var DB_WEBHOOK = 'https://formsubmit.co/ajax/admin@pixby.ca';
+  /* Destination UNIQUE : Web3Forms (courriel vers admin@pixby.ca), remplace l'ancien service le 2026-12-07; GHL retiré. Échec : lien Calendly. */
+  var DB_WEBHOOK = 'https://api.web3forms.com/submit';
+  var DB_W3F_KEY = 'cc841de0-dfac-47a1-b881-42cc86e7426b'; /* clé d'accès publique Web3Forms (faite pour être dans le HTML) */
+  function dbFlatten(o){ var r={}; Object.keys(o||{}).forEach(function(k){ var v=o[k]; r[k]=(v!==null && typeof v==='object') ? JSON.stringify(v) : v; }); return r; }
   async function dbPost(url, body, ms, isFs){
     var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var timer = ctl ? setTimeout(function(){ ctl.abort(); }, ms) : null;
     try {
       var res = await fetch(url, { method:'POST', headers: isFs ? {'Content-Type':'application/json','Accept':'application/json'} : {'Content-Type':'application/json'}, keepalive:true, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      if (isFs) { var j = null; try { j = await res.clone().json(); } catch(e){} if (j && (j.success === false || j.success === 'false')) throw new Error('FormSubmit refusé'); }
+      if (isFs) { var j = null; try { j = await res.clone().json(); } catch(e){} if (j && (j.success === false || j.success === 'false')) throw new Error('Web3Forms refusé'); }
       return res;
     } finally { if (timer) clearTimeout(timer); }
   }
   async function dbSendLead(payload){
-    return await dbPost(DB_WEBHOOK, Object.assign({}, payload, { _subject:'Nouveau lead Pixby — homepage-direct-booking', _template:'table', _captcha:'false', delivery_channel:'formsubmit' }), 12000, true);
+    return await dbPost(DB_WEBHOOK, Object.assign(dbFlatten(payload), { access_key: DB_W3F_KEY, subject:'Nouveau lead Pixby — homepage-direct-booking', from_name:'Site ads.pixby.ca', delivery_channel:'web3forms' }), 12000, true);
   }
   var DB_CALENDLY_URL = 'https://calendly.com/admin-pixby/30min';
   var DB_BOOKING_ID = (function(){

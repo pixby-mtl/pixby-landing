@@ -778,10 +778,12 @@
     dentiste:{mtl:{750:{c:247.7,s:750.0,p:3.03},1500:{c:495.6,s:1500.0,p:3.03},2500:{c:825.7,s:2499.9,p:3.03},4000:{c:1321.2,s:3999.9,p:3.03}},rs:{750:{c:238.5,s:750.0,p:3.14},1500:{c:476.7,s:1500.0,p:3.15},2500:{c:795.1,s:2499.9,p:3.14},4000:{c:1271.2,s:3999.9,p:3.15}},lav:{750:{c:241.5,s:750.0,p:3.11},1500:{c:483.0,s:1500.0,p:3.11},2500:{c:802.5,s:2499.9,p:3.12},4000:{c:1287.9,s:3999.9,p:3.11}},qc:{750:{c:265.3,s:750.0,p:2.83},1500:{c:532.2,s:1500.0,p:2.82},2500:{c:884.4,s:2499.9,p:2.83},4000:{c:985.5,s:2777.51,p:2.82}},gat:{750:{c:176.1,s:425.86,p:2.42},1500:{c:177.9,s:430.68,p:2.42},2500:{c:177.9,s:430.68,p:2.42},4000:{c:177.9,s:430.68,p:2.42}},sher:{750:{c:163.8,s:262.6,p:1.6},1500:{c:163.8,s:262.6,p:1.6},2500:{c:163.8,s:263.65,p:1.61},4000:{c:163.8,s:262.6,p:1.6}},tout:{750:{c:290.9,s:750.0,p:2.58},1500:{c:582.0,s:1500.0,p:2.58},2500:{c:969.6,s:2499.9,p:2.58},4000:{c:1551.4,s:3999.9,p:2.58}}}
   };
   var REGIONS = { mtl:"Grand Montréal", rs:"Rive-Sud (Longueuil, Brossard)", lav:"Laval / Rive-Nord", qc:"Québec / Lévis", gat:"Gatineau", sher:"Sherbrooke", autre:"Autre région", tout:"Tout le Québec" };
-  /* Envoi des leads : formsubmit (courriel vers admin@pixby.ca), destination UNIQUE.
+  /* Envoi des leads : Web3Forms (courriel vers admin@pixby.ca), destination UNIQUE (depuis le 2026-12-07).
      GHL retiré (2026-12-07 : GHL annulé, aucune preuve de livraison). En cas d'échec,
      l'interface affiche le lien Calendly (setSubmitState('error')). */
-  var WEBHOOK = 'https://formsubmit.co/ajax/admin@pixby.ca';
+  var WEBHOOK = 'https://api.web3forms.com/submit';
+  var W3F_KEY = 'cc841de0-dfac-47a1-b881-42cc86e7426b'; /* clé d'accès publique Web3Forms (faite pour être dans le HTML) */
+  function w3fFlatten(o){ var r={}; Object.keys(o||{}).forEach(function(k){ var v=o[k]; r[k]=(v!==null && typeof v==='object') ? JSON.stringify(v) : v; }); return r; }
   var PRIMARY_TIMEOUT_MS = 12000;
   var CALENDLY_URL = 'https://calendly.com/admin-pixby/30min';
   var AUDIT_VERSION = 'audit-v5-final-2026-09-26';
@@ -1674,16 +1676,16 @@
     return payload;
   }
 
-  async function postWithTimeout(url, body, ms, isFormsubmit){
+  async function postWithTimeout(url, body, ms, isW3f){
     var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var timer = ctl ? setTimeout(function(){ ctl.abort(); }, ms) : null;
     try {
-      var headers = isFormsubmit ? {'Content-Type':'application/json','Accept':'application/json'} : {'Content-Type':'application/json'};
+      var headers = isW3f ? {'Content-Type':'application/json','Accept':'application/json'} : {'Content-Type':'application/json'};
       var res = await fetch(url, { method:'POST', headers:headers, keepalive:true, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      if (isFormsubmit) {
+      if (isW3f) {
         var j = null; try { j = await res.clone().json(); } catch(e){}
-        if (j && (j.success === false || j.success === 'false')) throw new Error('FormSubmit: ' + (j.message || 'refusé'));
+        if (j && (j.success === false || j.success === 'false')) throw new Error('Web3Forms: ' + (j.message || 'refusé'));
       }
       return res;
     } finally { if (timer) clearTimeout(timer); }
@@ -1695,7 +1697,7 @@
     payload.audit_version = AUDIT_VERSION;
     payload.parcours = sel.hasAds || 'inconnu';
     payload.idempotency_key = payload.idempotency_key || generateIdempotencyKey();
-    var fsBody = Object.assign({}, payload, { _subject:'Nouveau lead Pixby — ' + (payload.form_name || 'audit'), _template:'table', _captcha:'false', delivery_channel:'formsubmit' });
+    var fsBody = Object.assign(w3fFlatten(payload), { access_key: W3F_KEY, subject:'Nouveau lead Pixby — ' + (payload.form_name || 'audit'), from_name:'Site ads.pixby.ca', delivery_channel:'web3forms' });
     return await postWithTimeout(WEBHOOK, fsBody, PRIMARY_TIMEOUT_MS, true);
   }
 
